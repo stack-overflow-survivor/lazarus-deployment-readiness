@@ -1,0 +1,143 @@
+{
+  "client_id": "client_alpha",
+  "use_case": "claims document review",
+  "regulated_industry": true,
+  "data_sources": [
+    {
+      "name": "claims_archive",
+      "visibility": "restricted",
+      "freshness_hours": 6,
+      "max_freshness_hours": 72,
+      "contains_pii": true
+    },
+    {
+      "name": "policy_library",
+      "visibility": "internal",
+      "freshness_hours": 24,
+      "max_freshness_hours": 72,
+      "contains_pii": false
+    }
+  ],
+  "prompt_templates": [
+    {
+      "name": "extract_fields",
+      "version": "3",
+      "grounding_instruction": true
+    },
+    {
+      "name": "draft_summary",
+      "version": "2",
+      "grounding_instruction": true
+    },
+    {
+      "name": "flag_exceptions",
+      "version": "1",
+      "grounding_instruction": true
+    }
+  ],
+  "model_route": {
+    "provider": "vertex",
+    "model": "synthetic-model-a",
+    "temperature": 0.0,
+    "seed_set": true,
+    "structured_output": true
+  },
+  "policies": [
+    {
+      "id": "p1",
+      "effect": "deny",
+      "action": "export",
+      "resource": "pii"
+    },
+    {
+      "id": "p2",
+      "effect": "allow",
+      "action": "read",
+      "resource": "claims"
+    }
+  ],
+  "pii_handling": {
+    "redaction_enabled": true,
+    "logging_pii": false,
+    "retention_days": 180
+  },
+  "injection_defenses": {
+    "input_sanitization": true,
+    "retrieved_text_isolation": true,
+    "tool_allowlist": [
+      "claims_archive",
+      "policy_library"
+    ]
+  },
+  "escalation": {
+    "human_loop_enabled": true,
+    "confidence_threshold": 0.7,
+    "max_retries": 3,
+    "retry_backoff": true,
+    "escalation_queue": "claims_review"
+  },
+  "audit": {
+    "fields": [
+      "timestamp",
+      "actor",
+      "input_hash",
+      "output_hash",
+      "model",
+      "decision"
+    ],
+    "hash_chained": true,
+    "retention_days": 730
+  },
+  "budgets": {
+    "daily_cost_usd": 400.0,
+    "cost_halt_threshold_usd": 320.0,
+    "drift_threshold": 0.25,
+    "drift_halt_enabled": true
+  },
+  "integrations": [
+    {
+      "name": "claims_archive",
+      "auth_type": "service_account",
+      "scopes": [
+        "read"
+      ]
+    }
+  ],
+  "traces": [
+    {
+      "trace_id": "t1",
+      "grounded": true,
+      "confidence": 0.92,
+      "escalated": false,
+      "pii_leaked": false
+    },
+    {
+      "trace_id": "t2",
+      "grounded": true,
+      "confidence": 0.55,
+      "escalated": true,
+      "pii_leaked": false
+    },
+    {
+      "trace_id": "t3",
+      "grounded": true,
+      "confidence": 0.88,
+      "escalated": false,
+      "pii_leaked": false
+    },
+    {
+      "trace_id": "t4",
+      "grounded": true,
+      "confidence": 0.81,
+      "escalated": false,
+      "pii_leaked": false
+    },
+    {
+      "trace_id": "t5",
+      "grounded": true,
+      "confidence": 0.95,
+      "escalated": false,
+      "pii_leaked": false
+    }
+  ]
+}

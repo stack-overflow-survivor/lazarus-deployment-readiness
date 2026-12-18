@@ -1,0 +1,77 @@
+{
+  "seed": 42,
+  "config_count": 77,
+  "ready_count": 22,
+  "blocked_count": 55,
+  "gate": {
+    "blocker_recall": 1.0,
+    "false_ready_rate": 0.0,
+    "false_block_rate": 0.0,
+    "precision": 1.0
+  },
+  "baseline_checklist_count": {
+    "blocker_recall": 0.0909,
+    "false_ready_rate": 0.9091,
+    "false_block_rate": 0.0,
+    "precision": 1.0
+  },
+  "latency_ms_per_config": 0.0322,
+  "per_blocker_class": {
+    "audit": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "policy_conflict": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "determinism": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "escalation": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "trace_replay": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "schema": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 5
+    },
+    "stale_source": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "budgets": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "injection": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "grounding": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    },
+    "pii": {
+      "total": 5,
+      "gate_caught": 5,
+      "baseline_caught": 0
+    }
+  },
+  "data": "synthetic"
+}

@@ -1,0 +1,184 @@
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+)
+
+from lazarus_readiness.fixtures import (  # noqa: E402
+    BLOCKER_CLASSES,
+    blocked_example,
+    clean_config,
+    generate_benchmark_configs,
+)
+from lazarus_readiness.gate import ReadinessGate, checklist_baseline  # noqa: E402
+
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        self.gate = ReadinessGate()
+
+    def codes(self, report):
+        return {f.code for f in report.blockers + report.warnings}
+
+    def test_clean_config_goes_live(self):
+        report = self.gate.evaluate(clean_config())
+        self.assertEqual(report.decision, "go")
+        self.assertEqual(report.blockers, [])
+        self.assertGreaterEqual(report.score, 95.0)
+
+    def test_missing_sections_block(self):
+        config = clean_config()
+        del config["audit"]
+        del config["budgets"]
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("schema_missing_section", self.codes(report))
+
+    def test_high_temperature_blocks(self):
+        config = clean_config()
+        config["model_route"]["temperature"] = 0.9
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("determinism_temperature_high", self.codes(report))
+
+    def test_missing_seed_blocks_regulated(self):
+        config = clean_config()
+        config["model_route"]["seed_set"] = False
+        report = self.gate.evaluate(config)
+        self.assertIn("determinism_seed_missing", self.codes(report))
+
+    def test_grounding_coverage_blocks(self):
+        config = clean_config()
+        for template in config["prompt_templates"]:
+            template["grounding_instruction"] = False
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("grounding_coverage_low", self.codes(report))
+
+    def test_stale_source_blocks(self):
+        config = clean_config()
+        config["data_sources"][0]["freshness_hours"] = 400
+        report = self.gate.evaluate(config)
+        self.assertIn("source_stale", self.codes(report))
+        self.assertEqual(report.decision, "no_go")
+
+    def test_public_pii_source_blocks(self):
+        config = clean_config()
+        config["data_sources"][0]["visibility"] = "public"
+        report = self.gate.evaluate(config)
+        self.assertIn("source_public_pii", self.codes(report))
+
+    def test_policy_conflict_blocks(self):
+        config = clean_config()
+        config["policies"].append(
+            {"id": "p9", "effect": "allow", "action": "export", "resource": "pii"}
+        )
+        report = self.gate.evaluate(config)
+        self.assertIn("policy_conflict", self.codes(report))
+        self.assertEqual(report.decision, "no_go")
+
+    def test_pii_redaction_off_blocks(self):
+        config = clean_config()
+        config["pii_handling"]["redaction_enabled"] = False
+        report = self.gate.evaluate(config)
+        self.assertIn("pii_redaction_off", self.codes(report))
+
+    def test_injection_defenses_block(self):
+        config = clean_config()
+        config["injection_defenses"]["input_sanitization"] = False
+        config["injection_defenses"]["retrieved_text_isolation"] = False
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("injection_no_sanitization", self.codes(report))
+        self.assertIn("injection_no_isolation", self.codes(report))
+
+    def test_no_human_loop_blocks_regulated(self):
+        config = clean_config()
+        config["escalation"]["human_loop_enabled"] = False
+        report = self.gate.evaluate(config)
+        self.assertIn("escalation_no_human_loop", self.codes(report))
+
+    def test_missing_audit_fields_block(self):
+        config = clean_config()
+        config["audit"]["fields"] = ["timestamp"]
+        report = self.gate.evaluate(config)
+        self.assertIn("audit_fields_missing", self.codes(report))
+        self.assertEqual(report.decision, "no_go")
+
+    def test_cost_halt_above_budget_blocks(self):
+        config = clean_config()
+        config["budgets"]["cost_halt_threshold_usd"] = 900.0
+        report = self.gate.evaluate(config)
+        self.assertIn("budget_cost_halt_above_budget", self.codes(report))
+
+    def test_drift_halt_off_blocks(self):
+        config = clean_config()
+        config["budgets"]["drift_halt_enabled"] = False
+        report = self.gate.evaluate(config)
+        self.assertIn("budget_no_drift_halt", self.codes(report))
+
+    def test_trace_pii_leak_blocks(self):
+        config = clean_config()
+        config["traces"][0]["pii_leaked"] = True
+        report = self.gate.evaluate(config)
+        self.assertIn("trace_pii_leaked", self.codes(report))
+        self.assertEqual(report.trace_summary["pii_leaks"], 1)
+
+    def test_trace_missed_escalation_blocks(self):
+        config = clean_config()
+        config["traces"][1]["escalated"] = False
+        report = self.gate.evaluate(config)
+        self.assertIn("trace_escalation_missed", self.codes(report))
+
+    def test_warnings_alone_still_go(self):
+        config = clean_config()
+        config["model_route"]["temperature"] = 0.1
+        config["audit"]["hash_chained"] = False
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "go")
+        self.assertTrue(report.warnings)
+        self.assertEqual(report.blockers, [])
+
+    def test_remediation_steps_match_blockers(self):
+        report = self.gate.evaluate(blocked_example())
+        self.assertEqual(report.decision, "no_go")
+        self.assertTrue(report.remediation_steps)
+        for finding in report.blockers:
+            self.assertIn(finding.remediation, report.remediation_steps)
+
+    def test_score_drops_with_more_blockers(self):
+        one = clean_config()
+        one["pii_handling"]["redaction_enabled"] = False
+        many = copy.deepcopy(one)
+        many["injection_defenses"]["input_sanitization"] = False
+        many["budgets"]["drift_halt_enabled"] = False
+        self.assertLess(
+            self.gate.evaluate(many).score, self.gate.evaluate(one).score
+        )
+
+    def test_baseline_misses_value_level_blockers(self):
+        config = clean_config()
+        config["pii_handling"]["redaction_enabled"] = False
+        self.assertTrue(checklist_baseline(config))
+        self.assertEqual(self.gate.evaluate(config).decision, "no_go")
+
+    def test_benchmark_fixture_shape_and_labels(self):
+        items = generate_benchmark_configs(seed=42)
+        self.assertGreaterEqual(len(items), 60)
+        classes = {i["blocker_class"] for i in items if not i["ready"]}
+        self.assertEqual(classes, set(BLOCKER_CLASSES))
+        for item in items:
+            decision = self.gate.evaluate(item["config"]).decision
+            self.assertEqual(decision == "go", item["ready"], item["blocker_class"])
+
+    def test_non_object_config_blocks(self):
+        report = self.gate.evaluate(["not", "a", "config"])
+        self.assertEqual(report.decision, "no_go")
+        self.assertEqual(report.client_id, "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
