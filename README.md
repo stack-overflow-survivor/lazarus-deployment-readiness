@@ -2,7 +2,9 @@
 
 Scores a client AI deployment config for audit, grounding, policy, and go live readiness before a forward deployed team ships it.
 
-![Animated workflow](docs/workflow.svg)
+## Visual Demo
+
+![Animated workflow from client deployment config to go or no go decision](docs/demo.gif)
 
 ## Problem And Use Case
 
