@@ -179,6 +179,46 @@ class GateTests(unittest.TestCase):
         self.assertEqual(report.decision, "no_go")
         self.assertEqual(report.client_id, "unknown")
 
+    def test_wrong_typed_dict_section_blocks_instead_of_crashing(self):
+        for section, value in (
+            ("pii_handling", "enabled"),
+            ("escalation", ["human"]),
+            ("model_route", "vertex"),
+            ("budgets", 400),
+        ):
+            config = clean_config()
+            config[section] = value
+            report = self.gate.evaluate(config)
+            self.assertEqual(report.decision, "no_go", section)
+            self.assertIn("schema_section_wrong_type", self.codes(report), section)
+
+    def test_wrong_typed_list_section_does_not_skip_checks(self):
+        config = clean_config()
+        config["policies"] = {"effect": "deny", "action": "export", "resource": "pii"}
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("schema_section_wrong_type", self.codes(report))
+        # The regulated PII export check still runs on the unreadable list.
+        self.assertIn("policy_pii_export_open", self.codes(report))
+
+    def test_audit_fields_as_string_blocks(self):
+        config = clean_config()
+        config["audit"]["fields"] = (
+            "timestamp actor input_hash output_hash model decision"
+        )
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("audit_fields_wrong_type", self.codes(report))
+
+    def test_malformed_entries_block(self):
+        config = clean_config()
+        config["data_sources"].append("claims_archive")
+        config["policies"].append("deny export pii")
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("source_malformed", self.codes(report))
+        self.assertIn("policy_malformed", self.codes(report))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,23 @@ REQUIRED_AUDIT_FIELDS = (
 
 GO_SCORE_THRESHOLD = 80.0
 
+# Sections whose shape the checks rely on. A section present with the wrong
+# shape must block, not crash a check or quietly skip it.
+DICT_SECTIONS = (
+    "model_route",
+    "pii_handling",
+    "injection_defenses",
+    "escalation",
+    "audit",
+    "budgets",
+)
+LIST_SECTIONS = (
+    "data_sources",
+    "prompt_templates",
+    "policies",
+    "integrations",
+)
+
 
 @dataclass
 class Finding:
@@ -85,6 +102,14 @@ class ReadinessReport:
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else []
 
 
 class ReadinessGate:
@@ -153,6 +178,28 @@ class ReadinessGate:
                         18.0,
                     )
                 )
+        for section in DICT_SECTIONS:
+            if section in config and config[section] not in (None, "", [], {}):
+                if not isinstance(config[section], dict):
+                    findings.append(
+                        Finding(
+                            "schema_section_wrong_type", "blocker", "schema",
+                            "Section %s must be an object." % section,
+                            "Rewrite %s as an object with named fields." % section,
+                            18.0,
+                        )
+                    )
+        for section in LIST_SECTIONS:
+            if section in config and config[section] not in (None, "", [], {}):
+                if not isinstance(config[section], list):
+                    findings.append(
+                        Finding(
+                            "schema_section_wrong_type", "blocker", "schema",
+                            "Section %s must be a list." % section,
+                            "Rewrite %s as a list of entries." % section,
+                            18.0,
+                        )
+                    )
         if not config.get("client_id"):
             findings.append(
                 Finding(
@@ -164,9 +211,7 @@ class ReadinessGate:
             )
 
     def _check_determinism(self, config, regulated, findings):
-        route = config.get("model_route") or {}
-        if not isinstance(route, dict):
-            return
+        route = _as_dict(config.get("model_route"))
         temperature = route.get("temperature")
         if not _is_number(temperature):
             findings.append(
@@ -215,9 +260,20 @@ class ReadinessGate:
             )
 
     def _check_grounding(self, config, findings):
-        templates = config.get("prompt_templates") or []
-        if not isinstance(templates, list) or not templates:
+        templates = _as_list(config.get("prompt_templates"))
+        if not templates:
             return
+        malformed = [t for t in templates if not isinstance(t, dict)]
+        if malformed:
+            findings.append(
+                Finding(
+                    "grounding_template_malformed", "blocker", "grounding",
+                    "%d prompt template entries are not objects." % len(malformed),
+                    "Rewrite every prompt template as an object with a version "
+                    "and a grounding instruction flag.",
+                    12.0,
+                )
+            )
         grounded = sum(
             1 for t in templates if isinstance(t, dict) and t.get("grounding_instruction")
         )
@@ -255,11 +311,19 @@ class ReadinessGate:
             )
 
     def _check_sources(self, config, findings):
-        sources = config.get("data_sources") or []
-        if not isinstance(sources, list):
-            return
+        sources = _as_list(config.get("data_sources"))
         for source in sources:
             if not isinstance(source, dict):
+                findings.append(
+                    Finding(
+                        "source_malformed", "blocker", "sources",
+                        "A data source entry is not an object, so its freshness "
+                        "and visibility cannot be checked.",
+                        "Rewrite every data source as an object with name, "
+                        "visibility, and freshness fields.",
+                        12.0,
+                    )
+                )
                 continue
             name = source.get("name", "unnamed")
             freshness = source.get("freshness_hours")
@@ -297,12 +361,20 @@ class ReadinessGate:
                 )
 
     def _check_policies(self, config, regulated, findings):
-        policies = config.get("policies") or []
-        if not isinstance(policies, list):
-            return
+        policies = _as_list(config.get("policies"))
         seen = {}
         for policy in policies:
             if not isinstance(policy, dict):
+                findings.append(
+                    Finding(
+                        "policy_malformed", "blocker", "policy",
+                        "A policy entry is not an object, so its effect cannot "
+                        "be checked.",
+                        "Rewrite every policy as an object with effect, action, "
+                        "and resource fields.",
+                        12.0,
+                    )
+                )
                 continue
             key = (policy.get("action"), policy.get("resource"))
             effect = policy.get("effect")
@@ -335,9 +407,9 @@ class ReadinessGate:
                 )
 
     def _check_pii(self, config, findings):
-        handling = config.get("pii_handling") or {}
-        sources = config.get("data_sources") or []
-        has_pii = isinstance(sources, list) and any(
+        handling = _as_dict(config.get("pii_handling"))
+        sources = _as_list(config.get("data_sources"))
+        has_pii = any(
             isinstance(s, dict) and s.get("contains_pii") for s in sources
         )
         if has_pii and not handling.get("redaction_enabled"):
@@ -370,7 +442,7 @@ class ReadinessGate:
             )
 
     def _check_injection(self, config, findings):
-        defenses = config.get("injection_defenses") or {}
+        defenses = _as_dict(config.get("injection_defenses"))
         if not defenses.get("input_sanitization"):
             findings.append(
                 Finding(
@@ -389,7 +461,7 @@ class ReadinessGate:
                     14.0,
                 )
             )
-        integrations = config.get("integrations") or []
+        integrations = _as_list(config.get("integrations"))
         if integrations and not defenses.get("tool_allowlist"):
             findings.append(
                 Finding(
@@ -401,7 +473,7 @@ class ReadinessGate:
             )
 
     def _check_escalation(self, config, regulated, findings):
-        escalation = config.get("escalation") or {}
+        escalation = _as_dict(config.get("escalation"))
         if regulated and not escalation.get("human_loop_enabled"):
             findings.append(
                 Finding(
@@ -451,8 +523,19 @@ class ReadinessGate:
             )
 
     def _check_audit(self, config, findings):
-        audit = config.get("audit") or {}
+        audit = _as_dict(config.get("audit"))
         fields = audit.get("fields") or []
+        if not isinstance(fields, list):
+            findings.append(
+                Finding(
+                    "audit_fields_wrong_type", "blocker", "audit",
+                    "Audit fields must be a list of field names.",
+                    "List every required audit field: %s."
+                    % ", ".join(REQUIRED_AUDIT_FIELDS),
+                    16.0,
+                )
+            )
+            fields = list(REQUIRED_AUDIT_FIELDS)
         missing = [f for f in REQUIRED_AUDIT_FIELDS if f not in fields]
         if len(missing) >= 2:
             findings.append(
@@ -484,7 +567,7 @@ class ReadinessGate:
             )
 
     def _check_budgets(self, config, findings):
-        budgets = config.get("budgets") or {}
+        budgets = _as_dict(config.get("budgets"))
         if not budgets.get("drift_halt_enabled"):
             findings.append(
                 Finding(
@@ -535,8 +618,8 @@ class ReadinessGate:
             )
 
     def _replay_traces(self, config, findings) -> dict:
-        traces = config.get("traces") or []
-        if not isinstance(traces, list) or not traces:
+        traces = _as_list(config.get("traces"))
+        if not traces:
             findings.append(
                 Finding(
                     "trace_none_replayed", "warning", "traces",
@@ -548,7 +631,9 @@ class ReadinessGate:
             return {"replayed": 0}
         grounded = sum(1 for t in traces if isinstance(t, dict) and t.get("grounded"))
         leaked = sum(1 for t in traces if isinstance(t, dict) and t.get("pii_leaked"))
-        threshold = (config.get("escalation") or {}).get("confidence_threshold", 0.7)
+        threshold = _as_dict(config.get("escalation")).get(
+            "confidence_threshold", 0.7
+        )
         missed_escalations = sum(
             1
             for t in traces
