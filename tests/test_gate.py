@@ -271,6 +271,70 @@ class GateTests(unittest.TestCase):
         self.assertEqual(report.decision, "no_go")
         self.assertIn("trace_confidence_invalid", self.codes(report))
 
+    def test_casing_does_not_hide_or_invent_findings(self):
+        config = clean_config()
+        config["data_sources"][0]["visibility"] = " Public "
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("source_public_pii", self.codes(report))
+
+        config = clean_config()
+        config["data_sources"][0]["visibility"] = "Restricted"
+        config["policies"][0].update(
+            effect="Deny", action="Export", resource="PII"
+        )
+        config["audit"]["fields"] = [
+            field.title() for field in config["audit"]["fields"]
+        ]
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "go")
+        self.assertEqual(report.blockers, [])
+        self.assertNotIn("source_visibility_unknown", self.codes(report))
+
+        config = clean_config()
+        config["policies"].append(
+            {"id": "p9", "effect": "ALLOW", "action": "Export", "resource": "PII"}
+        )
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("policy_conflict", self.codes(report))
+
+    def test_safety_switches_must_be_real_booleans(self):
+        switches = (
+            lambda c: c["model_route"].update(seed_set="false"),
+            lambda c: c["pii_handling"].update(redaction_enabled="false"),
+            lambda c: c["injection_defenses"].update(
+                input_sanitization="false"
+            ),
+            lambda c: c["injection_defenses"].update(
+                retrieved_text_isolation="false"
+            ),
+            lambda c: c["escalation"].update(human_loop_enabled="false"),
+            lambda c: c["budgets"].update(drift_halt_enabled="false"),
+            lambda c: [
+                t.update(grounding_instruction="false")
+                for t in c["prompt_templates"]
+            ],
+            lambda c: [t.update(grounded="false") for t in c["traces"]],
+        )
+        for mutate in switches:
+            config = clean_config()
+            mutate(config)
+            self.assertEqual(self.gate.evaluate(config).decision, "no_go")
+
+        # A string "false" is not true either, so it must not invent a
+        # finding where the switch being on is the problem.
+        config = clean_config()
+        config["pii_handling"]["logging_pii"] = "false"
+        config["data_sources"][1].update(
+            visibility="public", contains_pii="false"
+        )
+        config["traces"][0]["pii_leaked"] = "false"
+        report = self.gate.evaluate(config)
+        self.assertNotIn("pii_logged", self.codes(report))
+        self.assertNotIn("source_public_pii", self.codes(report))
+        self.assertNotIn("trace_pii_leaked", self.codes(report))
+
 
 if __name__ == "__main__":
     unittest.main()

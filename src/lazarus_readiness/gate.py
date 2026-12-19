@@ -119,6 +119,18 @@ def _as_list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+def _is_true(value) -> bool:
+    # Safety switches must be real booleans. A string such as "false" is
+    # truthy in Python, so truthiness would read it as the switch being on.
+    return value is True
+
+
+def _label(value) -> str:
+    # Labels such as visibility and policy effect are compared without
+    # regard to casing or stray spaces, and non text labels never match.
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
 class ReadinessGate:
     """Weighted readiness checks over one client deployment config."""
 
@@ -135,7 +147,7 @@ class ReadinessGate:
             )
             return self._report("unknown", findings, {})
 
-        regulated = bool(config.get("regulated_industry"))
+        regulated = _is_true(config.get("regulated_industry"))
         self._check_schema(config, findings)
         self._check_determinism(config, regulated, findings)
         self._check_grounding(config, findings)
@@ -256,7 +268,7 @@ class ReadinessGate:
                     3.0,
                 )
             )
-        if regulated and not route.get("seed_set"):
+        if regulated and not _is_true(route.get("seed_set")):
             findings.append(
                 Finding(
                     "determinism_seed_missing", "blocker", "determinism",
@@ -265,7 +277,7 @@ class ReadinessGate:
                     10.0,
                 )
             )
-        if not route.get("structured_output"):
+        if not _is_true(route.get("structured_output")):
             findings.append(
                 Finding(
                     "determinism_unstructured_output", "warning", "determinism",
@@ -291,7 +303,8 @@ class ReadinessGate:
                 )
             )
         grounded = sum(
-            1 for t in templates if isinstance(t, dict) and t.get("grounding_instruction")
+            1 for t in templates
+            if isinstance(t, dict) and _is_true(t.get("grounding_instruction"))
         )
         coverage = grounded / len(templates)
         if coverage < 0.8:
@@ -377,7 +390,8 @@ class ReadinessGate:
                         12.0 if severity == "blocker" else 4.0,
                     )
                 )
-            if source.get("visibility") == "public" and source.get("contains_pii"):
+            visibility = _label(source.get("visibility"))
+            if visibility == "public" and _is_true(source.get("contains_pii")):
                 findings.append(
                     Finding(
                         "source_public_pii", "blocker", "sources",
@@ -386,7 +400,7 @@ class ReadinessGate:
                         18.0,
                     )
                 )
-            if source.get("visibility") not in ("public", "internal", "restricted"):
+            if visibility not in ("public", "internal", "restricted"):
                 findings.append(
                     Finding(
                         "source_visibility_unknown", "warning", "sources",
@@ -413,8 +427,8 @@ class ReadinessGate:
                     )
                 )
                 continue
-            key = (policy.get("action"), policy.get("resource"))
-            effect = policy.get("effect")
+            key = (_label(policy.get("action")), _label(policy.get("resource")))
+            effect = _label(policy.get("effect"))
             if key in seen and seen[key] != effect:
                 findings.append(
                     Finding(
@@ -428,9 +442,9 @@ class ReadinessGate:
         if regulated:
             denies_pii_export = any(
                 isinstance(p, dict)
-                and p.get("effect") == "deny"
-                and p.get("action") == "export"
-                and p.get("resource") == "pii"
+                and _label(p.get("effect")) == "deny"
+                and _label(p.get("action")) == "export"
+                and _label(p.get("resource")) == "pii"
                 for p in policies
             )
             if not denies_pii_export:
@@ -447,9 +461,9 @@ class ReadinessGate:
         handling = _as_dict(config.get("pii_handling"))
         sources = _as_list(config.get("data_sources"))
         has_pii = any(
-            isinstance(s, dict) and s.get("contains_pii") for s in sources
+            isinstance(s, dict) and _is_true(s.get("contains_pii")) for s in sources
         )
-        if has_pii and not handling.get("redaction_enabled"):
+        if has_pii and not _is_true(handling.get("redaction_enabled")):
             findings.append(
                 Finding(
                     "pii_redaction_off", "blocker", "pii",
@@ -458,7 +472,7 @@ class ReadinessGate:
                     18.0,
                 )
             )
-        if handling.get("logging_pii"):
+        if _is_true(handling.get("logging_pii")):
             findings.append(
                 Finding(
                     "pii_logged", "blocker", "pii",
@@ -489,7 +503,7 @@ class ReadinessGate:
 
     def _check_injection(self, config, findings):
         defenses = _as_dict(config.get("injection_defenses"))
-        if not defenses.get("input_sanitization"):
+        if not _is_true(defenses.get("input_sanitization")):
             findings.append(
                 Finding(
                     "injection_no_sanitization", "blocker", "injection",
@@ -498,7 +512,7 @@ class ReadinessGate:
                     16.0,
                 )
             )
-        if not defenses.get("retrieved_text_isolation"):
+        if not _is_true(defenses.get("retrieved_text_isolation")):
             findings.append(
                 Finding(
                     "injection_no_isolation", "blocker", "injection",
@@ -508,7 +522,8 @@ class ReadinessGate:
                 )
             )
         integrations = _as_list(config.get("integrations"))
-        if integrations and not defenses.get("tool_allowlist"):
+        allowlist = defenses.get("tool_allowlist")
+        if integrations and not (isinstance(allowlist, list) and allowlist):
             findings.append(
                 Finding(
                     "injection_no_tool_allowlist", "warning", "injection",
@@ -520,7 +535,7 @@ class ReadinessGate:
 
     def _check_escalation(self, config, regulated, findings):
         escalation = _as_dict(config.get("escalation"))
-        if regulated and not escalation.get("human_loop_enabled"):
+        if regulated and not _is_true(escalation.get("human_loop_enabled")):
             findings.append(
                 Finding(
                     "escalation_no_human_loop", "blocker", "escalation",
@@ -529,7 +544,7 @@ class ReadinessGate:
                     16.0,
                 )
             )
-        if escalation.get("human_loop_enabled") and not escalation.get("escalation_queue"):
+        if _is_true(escalation.get("human_loop_enabled")) and not escalation.get("escalation_queue"):
             findings.append(
                 Finding(
                     "escalation_no_queue", "warning", "escalation",
@@ -569,7 +584,7 @@ class ReadinessGate:
                     3.0,
                 )
             )
-        if _is_number(retries) and retries >= 1 and not escalation.get("retry_backoff"):
+        if _is_number(retries) and retries >= 1 and not _is_true(escalation.get("retry_backoff")):
             findings.append(
                 Finding(
                     "escalation_no_backoff", "warning", "escalation",
@@ -593,7 +608,8 @@ class ReadinessGate:
                 )
             )
             fields = list(REQUIRED_AUDIT_FIELDS)
-        missing = [f for f in REQUIRED_AUDIT_FIELDS if f not in fields]
+        present = {_label(f) for f in fields}
+        missing = [f for f in REQUIRED_AUDIT_FIELDS if f not in present]
         if len(missing) >= 2:
             findings.append(
                 Finding(
@@ -613,7 +629,7 @@ class ReadinessGate:
                     4.0,
                 )
             )
-        if not audit.get("hash_chained"):
+        if not _is_true(audit.get("hash_chained")):
             findings.append(
                 Finding(
                     "audit_not_hash_chained", "warning", "audit",
@@ -625,7 +641,7 @@ class ReadinessGate:
 
     def _check_budgets(self, config, findings):
         budgets = _as_dict(config.get("budgets"))
-        if not budgets.get("drift_halt_enabled"):
+        if not _is_true(budgets.get("drift_halt_enabled")):
             findings.append(
                 Finding(
                     "budget_no_drift_halt", "blocker", "budgets",
@@ -706,8 +722,12 @@ class ReadinessGate:
                 )
             )
             return {"replayed": 0}
-        grounded = sum(1 for t in traces if isinstance(t, dict) and t.get("grounded"))
-        leaked = sum(1 for t in traces if isinstance(t, dict) and t.get("pii_leaked"))
+        grounded = sum(
+            1 for t in traces if isinstance(t, dict) and _is_true(t.get("grounded"))
+        )
+        leaked = sum(
+            1 for t in traces if isinstance(t, dict) and _is_true(t.get("pii_leaked"))
+        )
         threshold = _as_dict(config.get("escalation")).get(
             "confidence_threshold", 0.7
         )
@@ -718,7 +738,7 @@ class ReadinessGate:
             and _is_number(t.get("confidence"))
             and _is_number(threshold)
             and t["confidence"] < threshold
-            and not t.get("escalated")
+            and not _is_true(t.get("escalated"))
         )
         bad_confidence = sum(
             1
