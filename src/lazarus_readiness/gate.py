@@ -10,6 +10,7 @@ remediation steps. All data handled here is synthetic.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 REQUIRED_SECTIONS = (
@@ -101,7 +102,13 @@ class ReadinessReport:
 
 
 def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    # NaN and infinity parse from JSON in Python and every comparison
+    # against them is false, so they must not count as valid settings.
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _as_dict(value) -> dict:
@@ -222,6 +229,15 @@ class ReadinessGate:
                     14.0,
                 )
             )
+        elif temperature < 0.0:
+            findings.append(
+                Finding(
+                    "determinism_temperature_invalid", "blocker", "determinism",
+                    "Temperature %.2f is below zero." % temperature,
+                    "Pin temperature to a value from 0 to 0.2.",
+                    14.0,
+                )
+            )
         elif temperature > 0.2:
             findings.append(
                 Finding(
@@ -328,7 +344,28 @@ class ReadinessGate:
             name = source.get("name", "unnamed")
             freshness = source.get("freshness_hours")
             limit = source.get("max_freshness_hours", 72)
-            if _is_number(freshness) and _is_number(limit) and freshness > limit:
+            if not _is_number(limit) or limit <= 0:
+                findings.append(
+                    Finding(
+                        "source_freshness_limit_invalid", "warning", "sources",
+                        "Source %s has no usable freshness limit." % name,
+                        "Set a positive freshness limit in hours on source %s."
+                        % name,
+                        3.0,
+                    )
+                )
+                limit = 72
+            if not _is_number(freshness) or freshness < 0:
+                findings.append(
+                    Finding(
+                        "source_freshness_unknown", "warning", "sources",
+                        "Source %s reports no usable freshness age." % name,
+                        "Report the age of source %s in hours so staleness "
+                        "can be checked." % name,
+                        4.0,
+                    )
+                )
+            elif freshness > limit:
                 severity = "blocker" if freshness > 2 * limit else "warning"
                 findings.append(
                     Finding(
@@ -431,7 +468,16 @@ class ReadinessGate:
                 )
             )
         retention = handling.get("retention_days")
-        if _is_number(retention) and retention > 365:
+        if retention is not None and (not _is_number(retention) or retention < 0):
+            findings.append(
+                Finding(
+                    "pii_retention_invalid", "warning", "pii",
+                    "PII retention is not a usable number of days.",
+                    "Set PII retention to a number of days from 0 to 365.",
+                    4.0,
+                )
+            )
+        elif _is_number(retention) and retention > 365:
             findings.append(
                 Finding(
                     "pii_retention_long", "warning", "pii",
@@ -503,7 +549,18 @@ class ReadinessGate:
                 )
             )
         retries = escalation.get("max_retries")
-        if _is_number(retries) and retries > 5:
+        if retries is not None and (
+            not _is_number(retries) or retries < 0 or retries != int(retries)
+        ):
+            findings.append(
+                Finding(
+                    "escalation_retries_invalid", "warning", "escalation",
+                    "Max retries is not a whole number at or above zero.",
+                    "Set max retries to a whole number from 0 to 5.",
+                    3.0,
+                )
+            )
+        elif _is_number(retries) and retries > 5:
             findings.append(
                 Finding(
                     "escalation_retries_high", "warning", "escalation",
@@ -587,6 +644,15 @@ class ReadinessGate:
                     12.0,
                 )
             )
+        elif not 0.0 < drift <= 1.0:
+            findings.append(
+                Finding(
+                    "budget_drift_threshold_invalid", "blocker", "budgets",
+                    "Drift threshold %.2f is outside 0 to 1." % drift,
+                    "Set a drift threshold above 0 and at or below 0.5.",
+                    12.0,
+                )
+            )
         elif drift > 0.5:
             findings.append(
                 Finding(
@@ -598,20 +664,31 @@ class ReadinessGate:
             )
         daily = budgets.get("daily_cost_usd")
         halt = budgets.get("cost_halt_threshold_usd")
-        if not _is_number(halt):
+        if not _is_number(daily) or daily <= 0:
+            findings.append(
+                Finding(
+                    "budget_daily_cost_invalid", "blocker", "budgets",
+                    "No usable daily cost budget is set, so the cost halt "
+                    "cannot be checked against it.",
+                    "Set a positive daily cost budget in USD.",
+                    12.0,
+                )
+            )
+        if not _is_number(halt) or halt <= 0:
             findings.append(
                 Finding(
                     "budget_no_cost_halt", "blocker", "budgets",
-                    "No cost halt threshold is set.",
-                    "Set a cost halt threshold below the daily budget.",
+                    "No usable cost halt threshold is set.",
+                    "Set a positive cost halt threshold below the daily budget.",
                     14.0,
                 )
             )
-        elif _is_number(daily) and halt > daily:
+        elif _is_number(daily) and daily > 0 and halt >= daily:
             findings.append(
                 Finding(
                     "budget_cost_halt_above_budget", "blocker", "budgets",
-                    "Cost halt %.2f sits above the daily budget %.2f." % (halt, daily),
+                    "Cost halt %.2f sits at or above the daily budget %.2f."
+                    % (halt, daily),
                     "Move the cost halt threshold below the daily budget.",
                     14.0,
                 )
@@ -643,7 +720,24 @@ class ReadinessGate:
             and t["confidence"] < threshold
             and not t.get("escalated")
         )
+        bad_confidence = sum(
+            1
+            for t in traces
+            if not isinstance(t, dict)
+            or not _is_number(t.get("confidence"))
+            or not 0.0 <= t["confidence"] <= 1.0
+        )
         grounded_rate = grounded / len(traces)
+        if bad_confidence:
+            findings.append(
+                Finding(
+                    "trace_confidence_invalid", "blocker", "traces",
+                    "%d replayed traces carry no usable confidence score."
+                    % bad_confidence,
+                    "Record a confidence score from 0 to 1 on every trace.",
+                    12.0,
+                )
+            )
         if leaked:
             findings.append(
                 Finding(

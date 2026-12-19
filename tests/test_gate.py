@@ -1,4 +1,5 @@
 import copy
+import math
 import os
 import sys
 import unittest
@@ -218,6 +219,57 @@ class GateTests(unittest.TestCase):
         self.assertEqual(report.decision, "no_go")
         self.assertIn("source_malformed", self.codes(report))
         self.assertIn("policy_malformed", self.codes(report))
+
+    def test_non_finite_numbers_do_not_pass_checks(self):
+        for mutate in (
+            lambda c: c["model_route"].update(temperature=math.nan),
+            lambda c: c["budgets"].update(cost_halt_threshold_usd=math.nan),
+            lambda c: c["budgets"].update(drift_threshold=math.inf),
+            lambda c: c["escalation"].update(confidence_threshold=math.nan),
+        ):
+            config = clean_config()
+            mutate(config)
+            self.assertEqual(self.gate.evaluate(config).decision, "no_go")
+
+    def test_negative_settings_block_or_warn(self):
+        config = clean_config()
+        config["model_route"]["temperature"] = -1
+        report = self.gate.evaluate(config)
+        self.assertIn("determinism_temperature_invalid", self.codes(report))
+        config = clean_config()
+        config["budgets"]["drift_threshold"] = -1
+        report = self.gate.evaluate(config)
+        self.assertIn("budget_drift_threshold_invalid", self.codes(report))
+        config = clean_config()
+        config["data_sources"][0]["freshness_hours"] = -100
+        config["escalation"]["max_retries"] = -3
+        report = self.gate.evaluate(config)
+        self.assertIn("source_freshness_unknown", self.codes(report))
+        self.assertIn("escalation_retries_invalid", self.codes(report))
+
+    def test_cost_halt_at_daily_budget_blocks(self):
+        config = clean_config()
+        config["budgets"]["cost_halt_threshold_usd"] = config["budgets"][
+            "daily_cost_usd"
+        ]
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("budget_cost_halt_above_budget", self.codes(report))
+
+    def test_missing_daily_budget_blocks(self):
+        config = clean_config()
+        del config["budgets"]["daily_cost_usd"]
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("budget_daily_cost_invalid", self.codes(report))
+
+    def test_trace_without_usable_confidence_blocks(self):
+        config = clean_config()
+        del config["traces"][0]["confidence"]
+        config["traces"][1]["confidence"] = 2
+        report = self.gate.evaluate(config)
+        self.assertEqual(report.decision, "no_go")
+        self.assertIn("trace_confidence_invalid", self.codes(report))
 
 
 if __name__ == "__main__":
