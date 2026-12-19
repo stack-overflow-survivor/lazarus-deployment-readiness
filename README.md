@@ -61,7 +61,7 @@ Any single blocker forces a no go decision. Warnings lower the score but still a
 | --- | --- |
 | Language | Python 3.9 or newer, standard library only |
 | Input | JSON deployment config with sample traces |
-| Tests | unittest, 22 tests |
+| Tests | unittest, 36 tests |
 | Evaluation | Seeded synthetic benchmark with a checklist count baseline |
 | Visual | Animated SVG workflow with SMIL motion |
 
@@ -104,7 +104,8 @@ Full per class counts live in `evals/report.json`, written by `evals/run_benchma
 src/lazarus_readiness/gate.py       weighted checks, scoring, trace replay
 src/lazarus_readiness/fixtures.py   synthetic configs and benchmark generator
 src/lazarus_readiness/cli.py        command line demo
-tests/test_gate.py                  unittest suite
+tests/test_gate.py                  gate unittest suite
+tests/test_cli.py                   command line unittest suite
 evals/run_benchmark.py              seeded benchmark against the baseline
 evals/report.json                   measured benchmark output
 examples/ready_client.json          synthetic config that passes

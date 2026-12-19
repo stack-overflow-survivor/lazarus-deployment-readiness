@@ -43,11 +43,21 @@ def main(argv=None) -> int:
     gate = ReadinessGate()
 
     if args.demo:
-        for config in (clean_config(), blocked_example()):
-            report = gate.evaluate(config)
-            if args.json:
-                print(json.dumps(report.to_dict(), indent=2))
-            else:
+        reports = [
+            gate.evaluate(config)
+            for config in (clean_config(), blocked_example())
+        ]
+        if args.json:
+            # One JSON array, so the whole output parses as one document.
+            print(
+                json.dumps(
+                    [report.to_dict() for report in reports],
+                    indent=2,
+                    allow_nan=False,
+                )
+            )
+        else:
+            for report in reports:
                 _print_report(report)
                 print()
         return 0
@@ -55,11 +65,18 @@ def main(argv=None) -> int:
     if not args.config:
         parser.print_usage(sys.stderr)
         return 2
-    with open(args.config, "r", encoding="utf-8") as handle:
-        config = json.load(handle)
+    try:
+        with open(args.config, "r", encoding="utf-8") as handle:
+            config = json.load(handle)
+    except (OSError, ValueError) as error:
+        print(
+            "error: cannot read config %s: %s" % (args.config, error),
+            file=sys.stderr,
+        )
+        return 2
     report = gate.evaluate(config)
     if args.json:
-        print(json.dumps(report.to_dict(), indent=2))
+        print(json.dumps(report.to_dict(), indent=2, allow_nan=False))
     else:
         _print_report(report)
     return 0 if report.decision == "go" else 1
